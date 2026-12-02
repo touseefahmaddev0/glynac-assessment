@@ -4,7 +4,7 @@
 2. Create an API key (printed once, stored hashed): `uv run python -m app.cli "Northbridge Advisory" write` — roles `support` (balance only), `read` (+ summary, transactions, audit), `write` (+ post/reverse).
 3. Run: `uv run uvicorn app.main:app`, docs at `/docs`; send the key as `X-API-Key`; SQLite file is `ledger.db` (override with `LEDGER_DB`).
 4. Test: `uv run pytest`
-5. API: `POST /transactions/bulk` (rows: `client_ref,type,amount,currency,occurred_at[,external_id]`), `POST /transactions/{id}/reverse`, `GET /clients/{ref}/balance[?as_of=]`, `/summary`, `/transactions`, `GET /audit`
+5. API: `POST /transactions/bulk` (rows: `client_ref,type,amount,currency,occurred_at[,external_id]`), `POST /transactions/{id}/reverse`, `GET /clients/{ref}/balance[?as_of=&known_at=]`, `/summary`, `/transactions`, `GET /audit`
 
 ---
 
@@ -69,7 +69,7 @@ curl -s localhost:8000/clients/client-1/balance -H "X-API-Key: $S"
 curl -s "localhost:8000/clients/client-1/balance?as_of=2024-03-31" -H "X-API-Key: $S"
 ```
 
-Expected: `990.00` now, `1000.00` at quarter-end (`as_of` with a date is inclusive of that whole day, UTC).
+Expected: `990.00` now, `1000.00` at quarter-end (`as_of` with a date is inclusive of that whole day, UTC). Add `known_at=<ISO time>` to see the ledger as it was recorded at that moment, ignoring later corrections: the quarter-end balance as you believed it then, versus as corrected now.
 
 #### Monthly summary (needs `read` or `write`)
 

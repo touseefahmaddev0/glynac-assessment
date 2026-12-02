@@ -1,5 +1,6 @@
 # AI usage
-- **Tool**: Claude Code (Sonnet), used for scaffolding, code and tests; I reviewed and can explain every line.
-- **Key prompts**: "design a multi-tenant ledger from this brief, SQLite + FastAPI + uv, minimal"; "write tests for bad rows, idempotency, races, tenant isolation, reversals".
-- **Corrected**: test failed on SQLite cross-thread use under FastAPI's threadpool → `check_same_thread=False` with one connection per request; a summary-ordering assertion in my own test (JPY sorts before USD); pytest couldn't import `app` → `pythonpath`.
-- **Rejected**: overdraft rejection (would block legitimate out-of-order custodian files), content-hash dedupe that blocks (false positives → flag only), float amounts, ORM / extra deps.
+- **Tool**: Claude Code (Sonnet 5.5) in the desktop app, for scaffolding, code, tests and docs. I reviewed the result and can explain every line.
+- **Key prompts**: "design a multi-tenant ledger from this brief, SQLite + FastAPI + uv, keep it minimal"; "write tests for bad rows, idempotency, races, tenant isolation, reversals"; later, by me: "use Alembic migrations (`alembic init`)", "use SQLAlchemy ORM, no raw queries, no N+1", "move routes into routers", "fix all Pylance issues".
+- **Corrected**: the first version used raw SQL, so I had it moved to Alembic + SQLAlchemy ORM. Its first ORM ingest still issued one INSERT per row (found by a query-count test), so it now uses one multi-row `INSERT .. RETURNING`. It also emptied `app/cli.py` by accident (the README's key command printed nothing until I ran the whole flow by hand); it was restored and a CLI test added. Pylance found ten type errors in `ledger.ingest`, now fixed. Shell slips (zsh globbing, macOS `sed -i`) were fixed.
+- **Rejected**: overdraft rejection (would block legitimate out-of-order custodian files); a content-hash dedupe that blocks (false positives, so it only flags); float amounts; ORM-level append-only guards instead of DB triggers (they would not stop non-ORM writes).
+- **Still raw SQL, deliberately**: the append-only triggers and two PRAGMAs, because SQLAlchemy/Alembic have no API for them.
