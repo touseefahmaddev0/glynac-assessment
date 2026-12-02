@@ -151,3 +151,38 @@ def test_cli_prints_a_working_key(tmp_path, monkeypatch):
                          check=True).stdout.strip().splitlines()[-1]
     with TestClient(app) as c:
         assert c.get("/clients/x/balance", headers={"X-API-Key": key}).status_code == 200
+
+
+def test_balance_known_at_ignores_later_corrections(env):
+    import time
+    from datetime import datetime, timezone
+    c, h = env
+    i = post(c, h["a"], [tx()])["results"][0]["id"]
+    time.sleep(1.1)
+    before_fix = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    time.sleep(1.1)
+    c.post(f"/transactions/{i}/reverse", headers=h["a"])
+    assert bal(c, h["a"]) == {"USD": "0.00"}
+    assert bal(c, h["a"], known_at=before_fix) == {"USD": "100.00"}  # the ledger as it was known then
+
+
+def test_ingest_retries_after_a_lost_race_then_gives_up(env, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+    from app import ledger
+    c, h = env
+    real, calls = ledger._ingest, []
+
+    def lose_first_race(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise IntegrityError("INSERT", {}, Exception("unique"))
+        return real(*a)
+
+    monkeypatch.setattr(ledger, "_ingest", lose_first_race)
+    assert post(c, h["a"], [tx(external_id="r")])["created"] == 1 and len(calls) == 2
+
+    calls.clear()
+    monkeypatch.setattr(ledger, "_ingest", lambda *a: calls.append(1) or (_ for _ in ()).throw(IntegrityError("x", {}, Exception("u"))))
+    with pytest.raises(IntegrityError):
+        post(c, h["a"], [tx(external_id="r2")])
+    assert len(calls) == 3  # bounded retries

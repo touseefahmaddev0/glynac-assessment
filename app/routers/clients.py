@@ -12,10 +12,11 @@ TX_FIELDS = ("id", "type", "category", "amount", "delta", "currency", "occurred_
 
 
 @router.get("/balance")  # the only client data 'support' may see
-def balance(client_ref: str, as_of: str | None = None, a=Depends(auth("support"))):
+def balance(client_ref: str, as_of: str | None = None, known_at: str | None = None, a=Depends(auth("support"))):
     firm, _, conn = a
     try:
-        return {"client_ref": client_ref, "as_of": as_of, "balances": ledger.balance(conn, firm, client_ref, as_of)}
+        return {"client_ref": client_ref, "as_of": as_of, "known_at": known_at,
+                "balances": ledger.balance(conn, firm, client_ref, as_of, known_at)}
     except ledger.Invalid as e:
         raise HTTPException(422, str(e))
 

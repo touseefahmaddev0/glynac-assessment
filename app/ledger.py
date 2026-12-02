@@ -175,10 +175,13 @@ def reverse(s: Session, firm_id: int, actor: str, tx_id: int, reason: str = ""):
     return rev.id, None
 
 
-def balance(s: Session, firm_id, client_ref, as_of=None) -> dict:
+def balance(s: Session, firm_id, client_ref, as_of=None, known_at=None) -> dict:
+    """as_of: effective date of entries. known_at: only entries recorded by then (ledger as it was known)."""
     q = select(T.currency, func.sum(T.delta).label("b")).where(T.firm_id == firm_id, T.client_ref == client_ref)
     if as_of:
         q = q.where(T.occurred_at <= parse_ts(as_of, end_of_day=True))
+    if known_at:  # created_at carries milliseconds; include the whole named second
+        q = q.where(T.created_at <= parse_ts(known_at, end_of_day=True) + ".999")
     return {r.currency: to_major(r.b, r.currency) for r in s.execute(q.group_by(T.currency))}
 
 
