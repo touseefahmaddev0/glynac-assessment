@@ -142,3 +142,12 @@ def test_balance_as_of_and_summary(env):
 def test_large_amount_flagged(env):
     c, h = env
     assert post(c, h["a"], [tx(amount="250000")])["results"][0]["flags"] == ["large_amount"]
+
+
+def test_cli_prints_a_working_key(tmp_path, monkeypatch):
+    import subprocess, sys
+    monkeypatch.setenv("LEDGER_DB", str(tmp_path / "cli.db"))
+    key = subprocess.run([sys.executable, "-m", "app.cli", "F", "write"], capture_output=True, text=True,
+                         check=True).stdout.strip().splitlines()[-1]
+    with TestClient(app) as c:
+        assert c.get("/clients/x/balance", headers={"X-API-Key": key}).status_code == 200
