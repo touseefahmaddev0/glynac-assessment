@@ -87,19 +87,22 @@ def ingest(s: Session, firm_id: int, actor: str, rows: list) -> list[dict]:
     commits a conflicting external_id between our prefetch and insert, the unique index rejects our batch
     and we retry it, so the prefetch sees the winner.
     """
-    for attempt in (1, 2, 3):
+    attempt = 0
+    while True:
         try:
             out = _ingest(s, firm_id, actor, rows)
             s.commit()
             return out
         except IntegrityError:
             s.rollback()
+            attempt += 1
             if attempt == 3:
                 raise
 
 
 def _ingest(s, firm_id, actor, rows):
-    out, valid = [None] * len(rows), []
+    out: list[dict] = [{} for _ in rows]
+    valid: list[tuple[int, dict]] = []
     for i, raw in enumerate(rows):
         try:
             valid.append((i, validate(raw)))
@@ -136,6 +139,7 @@ def _ingest(s, firm_id, actor, rows):
                         amount=r["amount"], delta=TYPES[r["type"]] * r["amount"], currency=r["currency"],
                         occurred_at=r["occurred_at"], external_id=ext, flags=",".join(flags), created_by=actor))
 
+    ids: list[int] = []
     if new:
         # One multi-row INSERT..RETURNING (not one per row). SQLite allocates rowids in VALUES order while we hold
         # the write lock, so the returned id set sorted ascending lines up with `new`.
