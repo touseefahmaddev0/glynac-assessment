@@ -4,5 +4,5 @@
 4. **Concurrency**: sqlite3 `IMMEDIATE` write lock + unique indexes as the arbiter (a racing batch hits the index and is retried; a racing reversal gets 409); tested with 8 racing resends. Bulk ingest is a constant ~6 queries per batch (tested), not per row.
 5. **Money**: integer minor units, Decimal parsing, per-currency decimals (JPY=0), no floats; future dates/unknown currencies/non-positive amounts rejected.
 6. **Risks**: no-`external_id` duplicates are only *flagged* (`possible_duplicate`), not blocked, since identical real transactions exist; flat "large amount" threshold; no overdraft check.
-7. **Skipped**: auto-generated migrations (queries are SQLAlchemy ORM (no raw SQL)); concurrent-worker migration locking; transfers, FX/cross-currency totals, rate limiting, CSV export, key rotation/revocation, pagination on summary, per-firm thresholds.
+7. **Skipped**: concurrent-worker migration locking; transfers, FX/cross-currency totals, rate limiting, CSV export, key rotation/revocation, pagination on summary, per-firm thresholds.
 8. **At 100×**: SQLite's single writer is the ceiling → Postgres (row/advisory locks, same unique indexes); summaries become monthly rollup/materialized view; audit table partitioned; `/audit` keyset-paginated already.
