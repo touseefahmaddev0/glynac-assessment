@@ -44,7 +44,7 @@ def db_path() -> str:
 
 def connect() -> sqlite3.Connection:
     # isolation_level=None: we issue BEGIN IMMEDIATE ourselves so writers serialize.
-    conn = sqlite3.connect(db_path(), isolation_level=None, timeout=10)
+    conn = sqlite3.connect(db_path(), isolation_level=None, timeout=10, check_same_thread=False)  # one conn per request, never shared
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
