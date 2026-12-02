@@ -1,17 +1,16 @@
-"""SQLAlchemy engine + key provisioning. Schema lives in alembic/ (migrations); ledger + audit are append-only via triggers."""
+"""Engine/session setup + key provisioning. Schema lives in alembic/ (migrations); ledger + audit are append-only via DB triggers."""
 import hashlib
 import os
 import secrets
-from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, Engine, create_engine, event, insert, select
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy import Engine, create_engine, event, select
+from sqlalchemy.orm import Session
 
-from .models import api_keys, firms
+from .models import ApiKey, Firm
 
 
 def db_path() -> str:
@@ -20,11 +19,12 @@ def db_path() -> str:
 
 @lru_cache
 def _engine(path: str) -> Engine:
-    eng = create_engine(f"sqlite:///{path}", connect_args={"timeout": 10})
+    # isolation_level IMMEDIATE: sqlite3 takes the write lock at the first INSERT/UPDATE, so writers serialize.
+    # Races between a read and that write are caught by the unique indexes (see ledger.ingest/reverse).
+    eng = create_engine(f"sqlite:///{path}", connect_args={"timeout": 10, "isolation_level": "IMMEDIATE"})
 
     @event.listens_for(eng, "connect")
-    def _setup(dbapi_conn, _):
-        dbapi_conn.isolation_level = None  # we choose when a transaction begins (see write())
+    def _pragmas(dbapi_conn, _):  # connection settings, not queries
         dbapi_conn.execute("PRAGMA journal_mode=WAL")
         dbapi_conn.execute("PRAGMA foreign_keys=ON")
 
@@ -33,18 +33,6 @@ def _engine(path: str) -> Engine:
 
 def engine() -> Engine:
     return _engine(db_path())
-
-
-@contextmanager
-def write(conn: Connection):
-    """BEGIN IMMEDIATE takes SQLite's write lock up front, so check-then-insert is race-free."""
-    conn.exec_driver_sql("BEGIN IMMEDIATE")
-    try:
-        yield conn
-        conn.commit()
-    except BaseException:
-        conn.rollback()
-        raise
 
 
 def init() -> None:
@@ -59,8 +47,10 @@ def hash_key(key: str) -> str:
 def create_key(firm: str, role: str, label: str = "") -> str:
     """Create firm if needed and return a new plaintext API key (only its hash is stored)."""
     key = secrets.token_urlsafe(32)
-    with engine().connect() as conn, write(conn):
-        conn.execute(sqlite_insert(firms).values(name=firm).on_conflict_do_nothing())
-        firm_id = conn.execute(select(firms.c.id).where(firms.c.name == firm)).scalar_one()
-        conn.execute(insert(api_keys).values(key_hash=hash_key(key), firm_id=firm_id, role=role, label=label or role))
+    with Session(engine()) as s:
+        f = s.scalar(select(Firm).where(Firm.name == firm)) or Firm(name=firm)
+        s.add(f)
+        s.flush()
+        s.add(ApiKey(key_hash=hash_key(key), firm_id=f.id, role=role, label=label or role))
+        s.commit()
     return key

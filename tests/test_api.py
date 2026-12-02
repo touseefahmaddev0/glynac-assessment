@@ -1,11 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from sqlalchemy import delete, exc, update
+from sqlalchemy import delete, event, exc, update
+from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
 
 from app import db
-from app.models import audit_log, transactions
+from app.models import AuditLog, Transaction
 from app.main import app
 
 
@@ -100,12 +101,22 @@ def test_reversal_corrects_balance_once_and_history_stays(env):
 def test_ledger_and_audit_cannot_be_edited(env):
     c, h = env
     post(c, h["a"], [tx()])
-    with db.engine().connect() as conn:
-        for stmt in (update(transactions).values(amount=1), delete(transactions),
-                     update(audit_log).values(actor="x"), delete(audit_log)):
+    with Session(db.engine()) as s:
+        for stmt in (update(Transaction).values(amount=1), delete(Transaction),
+                     update(AuditLog).values(actor="x"), delete(AuditLog)):
             with pytest.raises(exc.DatabaseError):
-                conn.execute(stmt)
-            conn.rollback()
+                s.execute(stmt)
+            s.rollback()
+
+
+def test_bulk_ingest_uses_constant_number_of_queries(env):
+    c, h = env
+    rows = [tx(external_id=f"e{i}", client_ref=f"c{i % 7}", amount=str(i + 1)) for i in range(300)]
+    n = []
+    event.listen(db.engine(), "before_cursor_execute", lambda *a: n.append(a[2]))
+    assert post(c, h["a"], rows)["created"] == 300
+    assert post(c, h["a"], rows)["duplicate"] == 300
+    assert len(n) < 30, f"{len(n)} statements for 600 rows"  # N+1 would be >1000
 
 
 def test_audit_records_who_and_what(env):

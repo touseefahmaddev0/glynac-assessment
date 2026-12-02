@@ -3,10 +3,14 @@ from contextlib import asynccontextmanager
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from . import db, ledger
-from .models import api_keys, audit_log, transactions as t
+from .models import ApiKey, AuditLog, Transaction as T
 
+TX_FIELDS = ("id", "type", "category", "amount", "delta", "currency", "occurred_at", "external_id",
+             "reverses_id", "flags", "created_by", "created_at")
+AUDIT_FIELDS = ("id", "firm_id", "actor", "action", "entity_id", "detail", "at")
 RANK = {"support": 0, "read": 1, "write": 2}
 
 
@@ -20,20 +24,19 @@ app = FastAPI(title="Tenant Ledger", lifespan=lifespan)
 
 
 def get_conn():
-    with db.engine().connect() as conn:
-        yield conn
+    with Session(db.engine(), expire_on_commit=False) as s:
+        yield s
 
 
 def auth(min_role: str):
     """Resolve X-API-Key -> (firm_id, actor). Firm always comes from the key, never from the request."""
     def dep(x_api_key: str = Header(default=""), conn=Depends(get_conn)):
-        k = conn.execute(select(api_keys.c.firm_id, api_keys.c.role, api_keys.c.label)
-                         .where(api_keys.c.key_hash == db.hash_key(x_api_key))).mappings().first()
+        k = conn.scalar(select(ApiKey).where(ApiKey.key_hash == db.hash_key(x_api_key)))
         if not k:
             raise HTTPException(401, "invalid api key")
-        if RANK[k["role"]] < RANK[min_role]:
+        if RANK[k.role] < RANK[min_role]:
             raise HTTPException(403, f"requires {min_role} access")
-        return k["firm_id"], f"{k['label']}#{k['role']}", conn
+        return k.firm_id, f"{k.label}#{k.role}", conn
     return dep
 
 
@@ -74,16 +77,15 @@ def summary(client_ref: str, a=Depends(auth("read"))):
 @app.get("/clients/{client_ref}/transactions")
 def transactions(client_ref: str, after_id: int = 0, limit: int = Query(100, le=500, ge=1), a=Depends(auth("read"))):
     firm, _, conn = a
-    cols = [t.c[c] for c in ("id", "type", "category", "amount", "delta", "currency", "occurred_at", "external_id",
-                             "reverses_id", "flags", "created_by", "created_at")]
-    rows = conn.execute(select(*cols).where(t.c.firm_id == firm, t.c.client_ref == client_ref, t.c.id > after_id)
-                        .order_by(t.c.id).limit(limit)).mappings().all()
-    return {"items": [dict(r) for r in rows], "next_after_id": rows[-1]["id"] if len(rows) == limit else None}
+    rows = conn.scalars(select(T).where(T.firm_id == firm, T.client_ref == client_ref, T.id > after_id)
+                        .order_by(T.id).limit(limit)).all()
+    return {"items": [{c: getattr(x, c) for c in TX_FIELDS} for x in rows],
+            "next_after_id": rows[-1].id if len(rows) == limit else None}
 
 
 @app.get("/audit")
 def get_audit(after_id: int = 0, limit: int = Query(100, le=500, ge=1), a=Depends(auth("read"))):
     firm, _, conn = a
-    rows = conn.execute(select(audit_log).where(audit_log.c.firm_id == firm, audit_log.c.id > after_id)
-                        .order_by(audit_log.c.id).limit(limit)).mappings()
-    return {"items": [dict(r) for r in rows]}
+    rows = conn.scalars(select(AuditLog).where(AuditLog.firm_id == firm, AuditLog.id > after_id)
+                        .order_by(AuditLog.id).limit(limit))
+    return {"items": [{c: getattr(x, c) for c in AUDIT_FIELDS} for x in rows]}
