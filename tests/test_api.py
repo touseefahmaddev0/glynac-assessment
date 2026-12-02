@@ -1,10 +1,11 @@
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from sqlalchemy import delete, exc, update
 from fastapi.testclient import TestClient
 
 from app import db
+from app.models import audit_log, transactions
 from app.main import app
 
 
@@ -12,8 +13,7 @@ from app.main import app
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("LEDGER_DB", str(tmp_path / "t.db"))
     with TestClient(app) as c:
-        conn = db.connect()
-        keys = {n: db.create_key(conn, firm, role) for n, firm, role in
+        keys = {n: db.create_key(firm, role) for n, firm, role in
                 [("a", "A", "write"), ("a_read", "A", "read"), ("a_sup", "A", "support"), ("b", "B", "write")]}
         yield c, {k: {"X-API-Key": v} for k, v in keys.items()}
 
@@ -100,11 +100,12 @@ def test_reversal_corrects_balance_once_and_history_stays(env):
 def test_ledger_and_audit_cannot_be_edited(env):
     c, h = env
     post(c, h["a"], [tx()])
-    conn = db.connect()
-    for sql in ("UPDATE transactions SET amount=1", "DELETE FROM transactions",
-                "UPDATE audit_log SET actor='x'", "DELETE FROM audit_log"):
-        with pytest.raises(sqlite3.DatabaseError):
-            conn.execute(sql)
+    with db.engine().connect() as conn:
+        for stmt in (update(transactions).values(amount=1), delete(transactions),
+                     update(audit_log).values(actor="x"), delete(audit_log)):
+            with pytest.raises(exc.DatabaseError):
+                conn.execute(stmt)
+            conn.rollback()
 
 
 def test_audit_records_who_and_what(env):

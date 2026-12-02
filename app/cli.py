@@ -4,4 +4,4 @@ import sys
 from . import db
 
 db.init()
-print(db.create_key(db.connect(), *sys.argv[1:4]))
+print(db.create_key(*sys.argv[1:4]))
