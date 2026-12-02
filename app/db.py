@@ -23,11 +23,8 @@ def connect() -> sqlite3.Connection:
 
 
 def init() -> None:
-    """Apply migrations (alembic upgrade head)."""
-    cfg = Config()
-    cfg.set_main_option("script_location", str(Path(__file__).resolve().parent.parent / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path()}")
-    command.upgrade(cfg, "head")
+    """Apply migrations (alembic upgrade head); URL comes from LEDGER_DB via migrations/env.py."""
+    command.upgrade(Config(str(Path(__file__).resolve().parent.parent / "alembic.ini")), "head")
 
 
 def hash_key(key: str) -> str:
