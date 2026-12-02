@@ -1,41 +1,12 @@
-"""SQLite storage. Ledger + audit tables are append-only (enforced by triggers)."""
+"""SQLite access. Schema lives in migrations/ (alembic); ledger + audit are append-only via triggers."""
 import hashlib
 import os
 import secrets
 import sqlite3
+from pathlib import Path
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS firms (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
-CREATE TABLE IF NOT EXISTS api_keys (
-  key_hash TEXT PRIMARY KEY, firm_id INTEGER NOT NULL REFERENCES firms(id),
-  role TEXT NOT NULL CHECK (role IN ('support','read','write')), label TEXT);
-CREATE TABLE IF NOT EXISTS transactions (
-  id INTEGER PRIMARY KEY,
-  firm_id INTEGER NOT NULL REFERENCES firms(id),
-  client_ref TEXT NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('deposit','withdrawal','fee','reversal')),
-  category TEXT NOT NULL CHECK (category IN ('deposit','withdrawal','fee')),
-  amount INTEGER NOT NULL CHECK (amount > 0),   -- minor units
-  delta INTEGER NOT NULL,                       -- signed effect on balance, minor units
-  currency TEXT NOT NULL,
-  occurred_at TEXT NOT NULL,                    -- UTC 'YYYY-MM-DDTHH:MM:SS'
-  external_id TEXT,
-  reverses_id INTEGER REFERENCES transactions(id),
-  flags TEXT NOT NULL DEFAULT '',
-  created_by TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now')));
-CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_external ON transactions(firm_id, external_id) WHERE external_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_tx_reverses ON transactions(reverses_id) WHERE reverses_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ix_tx_client ON transactions(firm_id, client_ref, occurred_at);
-CREATE TABLE IF NOT EXISTS audit_log (
-  id INTEGER PRIMARY KEY, firm_id INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
-  entity_id INTEGER, detail TEXT, at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now')));
-CREATE INDEX IF NOT EXISTS ix_audit_firm ON audit_log(firm_id, id);
-CREATE TRIGGER IF NOT EXISTS tx_no_update BEFORE UPDATE ON transactions BEGIN SELECT RAISE(ABORT,'ledger is append-only'); END;
-CREATE TRIGGER IF NOT EXISTS tx_no_delete BEFORE DELETE ON transactions BEGIN SELECT RAISE(ABORT,'ledger is append-only'); END;
-CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT,'audit is append-only'); END;
-CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT,'audit is append-only'); END;
-"""
+from alembic import command
+from alembic.config import Config
 
 
 def db_path() -> str:
@@ -52,9 +23,11 @@ def connect() -> sqlite3.Connection:
 
 
 def init() -> None:
-    conn = connect()
-    conn.executescript(SCHEMA)
-    conn.close()
+    """Apply migrations (alembic upgrade head)."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).resolve().parent.parent / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path()}")
+    command.upgrade(cfg, "head")
 
 
 def hash_key(key: str) -> str:
