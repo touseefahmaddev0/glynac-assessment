@@ -1,4 +1,4 @@
-"""SQLite access. Schema lives in migrations/ (alembic); ledger + audit are append-only via triggers."""
+"""SQLite access. Schema lives in alembic/ (migrations); ledger + audit are append-only via triggers."""
 import hashlib
 import os
 import secrets
@@ -23,7 +23,7 @@ def connect() -> sqlite3.Connection:
 
 
 def init() -> None:
-    """Apply migrations (alembic upgrade head); URL comes from LEDGER_DB via migrations/env.py."""
+    """Apply migrations (alembic upgrade head); URL comes from LEDGER_DB via alembic/env.py."""
     command.upgrade(Config(str(Path(__file__).resolve().parent.parent / "alembic.ini")), "head")
 
 
